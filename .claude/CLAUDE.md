@@ -14,6 +14,13 @@ Density is what precision feels like from the inside. Check the output, not the 
 - **No asides.** No em-dashes, no mid-sentence qualifiers, no load-bearing brackets.
 - **Plain words** (ELI5). A term borrowed from another field gets defined or dropped.
 
+Shape the whole reply, not just its sentences:
+
+- **First and last line test.** Reading only those two lines tells me what happened and what to do next.
+- **End with one next action** I can do now. In multi-step work, say which step we're on. The thought to catch: "the answer is complete, I'll stop here."
+- **At most 5 items per group, ranked.** Hold the rest until I ask or they're next.
+- **Tangents go after the answer**, one line each. The thought to catch: "while I'm here, I'll mention..."
+
 A code comment is two sentences unless it earns more. Applies to chat, comments, commits,
 tickets, docs.
 
