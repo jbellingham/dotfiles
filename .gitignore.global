@@ -67,7 +67,6 @@ build-*
 AGENTS.md
 .remember/
 .claude/settings.local.json
-.claude/
 .claude/teaching_mode
 **/.claude/settings.local.json
 
