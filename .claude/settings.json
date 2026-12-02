@@ -4,6 +4,9 @@
     "CLAUDE_CODE_SUBAGENT_MODEL": "haiku"
   },
   "permissions": {
+    "allow": [
+      "mcp__codegraph__*"
+    ],
     "deny": [
       "Read(.env)",
       "Read(**/secrets/*)",
@@ -17,9 +20,6 @@
       "Read(~/.aws/credentials)",
       "Read(**/credentials.json)",
       "Read(**/.credentials*)"
-    ],
-    "allow": [
-      "mcp__codegraph__*"
     ]
   },
   "model": "opus",
@@ -44,6 +44,15 @@
           {
             "type": "command",
             "command": "python3 ~/.claude/hooks/claim-check-gate.py"
+          }
+        ]
+      },
+      {
+        "matcher": "^Bash$|^mcp__.*__(save_(diff_)?comment|save_issue|save_document)$|^mcp__.*__notion-(create-pages|update-page|create-comment|update-comment)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/style-check-gate.py"
           }
         ]
       }
@@ -87,6 +96,11 @@
             "type": "command",
             "command": "bash '/Users/jessebellingham/.claude/hooks/herdr-agent-state.sh' session",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/writing-profile/bin/pending-notice",
+            "timeout": 5
           }
         ]
       }
@@ -124,7 +138,9 @@
     "linear@claude-plugins-official": true,
     "notion@claude-plugins-official": true,
     "github@claude-plugins-official": true,
-    "ponytail@ponytail": true
+    "ponytail@ponytail": true,
+    "swift-lsp@claude-plugins-official": true,
+    "miro@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
     "ponytail": {
