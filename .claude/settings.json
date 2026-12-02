@@ -114,6 +114,17 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.claude/hooks/handover-gate.py",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   },
   "statusLine": {

@@ -31,3 +31,6 @@ writing-profile/data/
 writing-profile/run/
 writing-profile/cursor.json
 writing-profile/refresh.log
+
+# Handover docs hold work detail and the dotfiles repo is public
+handovers/
