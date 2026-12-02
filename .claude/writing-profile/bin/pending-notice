@@ -1,0 +1,5 @@
+#!/bin/sh
+# SessionStart hook: tells the agent when writing-profile proposals wait on Jesse.
+n=$(grep -l '^Pending: Jesse decides' ~/.claude/writing-profile/proposals/*.md 2>/dev/null | wc -l | tr -d ' ')
+[ "$n" -gt 0 ] || exit 0
+printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s writing-profile proposal(s) wait in ~/.claude/writing-profile/proposals/. Tell Jesse at the start of your first reply. On their decision, edit profile.md and replace the Pending line with the decision and date."}}\n' "$n"

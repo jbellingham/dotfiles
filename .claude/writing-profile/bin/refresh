@@ -1,0 +1,137 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Weekly profile refresh, run by launchd. Labels new pushbacks, and once enough have built up,
+# asks Opus for at most 3 proposals. It never edits profile.md: Jesse decides each proposal.
+#   refresh          run now
+#   refresh --test   self-test of the pure parts
+
+require 'json'
+Encoding.default_external = Encoding::UTF_8 # launchd sets no locale
+require 'time'
+require 'open3'
+require 'fileutils'
+
+WP = File.expand_path('~/.claude/writing-profile')
+CURSOR = "#{WP}/cursor.json"
+PENDING = "#{WP}/data/pending-labels.jsonl" # labelled since the last proposals run
+MIN_LABELS = 5 # shortcut: a first guess, tune once a few runs show the weekly volume
+REPOS = %w[chargefox chargefox-mobile-app].freeze
+ME = 'jbellingham'
+
+LABEL_PROMPT = <<~P
+  Below is JSONL. Lines with "source":"chat" have answered (the end of an AI agent's reply) and text (the human's next message).
+  Lines with "source":"pr_teammate" are a teammate's comment on a PR the human wrote.
+  Lines with "source":"pr_mine" are PR comments the human wrote by hand.
+  Label each chat line: clarify (asks what something means or shows they could not follow), simplify (shorter, plainer, less dense, reword, soften),
+  ask (upfront instruction on how writing should read), other (pushback on tone, framing, overclaiming, misleading wording), or none.
+  Label each pr_teammate line: teammate (asks the author to clarify or simplify their writing or naming) or none.
+  Label each pr_mine line: voice (shows a habit of how the human writes) or none.
+  Print ONLY non-none lines, one JSON per line, nothing else:
+  {"ts":"","source":"","kind":"","trigger":"<max 20 words or null>","quote":"<verbatim, max 30 words>","pattern":"<max 12 words>"}
+P
+
+PROPOSE_PROMPT = <<~P
+  You maintain a writing profile. You did none of the writing you are reading about. Below are the current profile, then new labelled evidence since the last review.
+  Write at most 3 proposals, one rule each, only where the new evidence supports a change. Changes: add, retire, amend, tighten, relax.
+  Give counts with their date range; samples are small, so they are evidence, never an automatic change. Prefer amend over add when a rule nearly covers it.
+  Never propose loosening the priority of teammate readability over voice.
+  Print each proposal as:
+  === PROPOSAL <yyyy-mm-dd>-<rule-id-or-new-slug>.md ===
+  # Proposal: <change> <rule id or new>
+  ## Evidence
+  <dated quotes>
+  ## Change
+  <the exact new or changed rule text>
+  ## Decision
+  Pending: Jesse decides.
+  If nothing warrants a change, print exactly: NO PROPOSALS
+P
+
+def split_proposals(out)
+  out.split(/^=== PROPOSAL (\S+\.md) ===\n/).drop(1).each_slice(2).map { |name, body| [name, body.to_s.strip + "\n"] }
+end
+
+def json_lines(out)
+  out.lines.filter_map { |l| JSON.parse(l) rescue nil if l.strip.start_with?('{') }
+end
+
+def claude(model, prompt, input)
+  out, err, st = Open3.capture3('claude', '-p', prompt, '--model', model, stdin_data: input, chdir: "#{WP}/run")
+  raise "claude #{model} failed: #{err[-500..] || err}" unless st.success?
+
+  out
+end
+
+def gh_comments(since)
+  mine = REPOS.flat_map do |r|
+    o, = Open3.capture2('gh', 'pr', 'list', '-R', "chargefox/#{r}", '--author', ME, '--state', 'all', '--limit', '200',
+                        '--search', "updated:>=#{since[0, 10]}", '--json', 'number', '--jq', '.[].number')
+    o.split.map { |n| [r, n] }
+  end
+  REPOS.flat_map do |r|
+    %w[pulls/comments issues/comments].flat_map do |kind|
+      o, = Open3.capture2('gh', 'api', '--paginate', "repos/chargefox/#{r}/#{kind}?since=#{since}&per_page=100",
+                          '--jq', '.[] | {user: .user.login, url: (.pull_request_url // .issue_url), ts: .created_at, body}')
+      json_lines(o).map { |c| c.merge('repo' => r, 'pr' => c['url'].to_s.split('/').last) }
+    end
+  end.filter_map do |c|
+    next if c['user'].match?(/bot|semaphore|claude|copilot|coderabbit|github-actions/i)
+
+    if c['user'] == ME then c.merge('source' => 'pr_mine')
+    elsif mine.include?([c['repo'], c['pr']]) then c.merge('source' => 'pr_teammate')
+    end
+  end
+end
+
+def agent_drafted?(body, transcripts)
+  s = body.to_s.gsub(/\s+/, ' ').strip[0, 50]
+  s.size >= 25 && transcripts.include?(s)
+end
+
+if ARGV.first == '--test'
+  out = "x\n=== PROPOSAL 2026-12-01-R1.md ===\n# Proposal: amend R1\nbody\n=== PROPOSAL 2026-12-01-new.md ===\n# Proposal: add new\n"
+  got = split_proposals(out)
+  fails = []
+  fails << "split: #{got.inspect}" unless got.map(&:first) == %w[2026-12-01-R1.md 2026-12-01-new.md] && got[0][1].include?('amend R1')
+  fails << 'no proposals' unless split_proposals('NO PROPOSALS').empty?
+  fails << 'json_lines' unless json_lines("noise\n{\"a\":1}\n{bad\n").size == 1
+  fails << 'drafted' unless agent_drafted?("Fixed this by moving the\n check into the guard clause above", 'x Fixed this by moving the check into the guard clause above y')
+  fails << 'short not drafted' if agent_drafted?('Done.', 'Done.')
+  abort("refresh self-test failed: #{fails.join('; ')}") if fails.any?
+  puts 'refresh: self-test passed'
+  exit 0
+end
+
+FileUtils.mkdir_p(["#{WP}/run", "#{WP}/proposals", "#{WP}/data"])
+now = Time.now.utc.iso8601
+# A fresh machine has no cursor: start from now, since old transcripts stay on the old machine.
+cursor = File.exist?(CURSOR) ? JSON.parse(File.read(CURSOR)) : { 'transcripts_until' => now, 'pr_comments_until' => now }
+log = ->(m) { puts "#{Time.now.iso8601} #{m}" }
+
+turns, = Open3.capture2("#{WP}/bin/extract-turns", '--since', cursor['transcripts_until'])
+chat = json_lines(turns).map { |t| t.slice('ts', 'answered', 'text').merge('source' => 'chat') }
+recent = Dir.glob(File.expand_path('~/.claude/projects/*/*.jsonl'))
+            .select { |f| File.mtime(f) > Time.parse(cursor['pr_comments_until']) - 86_400 }
+            .map { |f| File.read(f, encoding: 'UTF-8').gsub(/\s+/, ' ') }.join(' ')
+pr = gh_comments(cursor['pr_comments_until']).reject { |c| c['source'] == 'pr_mine' && agent_drafted?(c['body'], recent) }
+                                              .map { |c| { 'ts' => c['ts'], 'source' => c['source'], 'text' => c['body'].to_s[0, 1500] } }
+log.call("new: #{chat.size} chat, #{pr.size} PR comments")
+
+unless (chat + pr).empty?
+  labels = json_lines(claude('sonnet', LABEL_PROMPT, (chat + pr).map { JSON.generate(_1) }.join("\n")))
+  File.open(PENDING, 'a') { |f| labels.each { f.puts(JSON.generate(_1)) } }
+  log.call("labelled #{labels.size}")
+end
+File.write(CURSOR, JSON.pretty_generate(cursor.merge('transcripts_until' => now, 'pr_comments_until' => now)) + "\n")
+
+pending = File.exist?(PENDING) ? File.readlines(PENDING) : []
+if pending.size < MIN_LABELS
+  log.call("not due: #{pending.size} of #{MIN_LABELS} labels")
+  exit 0
+end
+
+out = claude('opus', PROPOSE_PROMPT, "# PROFILE\n#{File.read("#{WP}/profile.md")}\n# NEW EVIDENCE\n#{pending.join}")
+written = split_proposals(out).first(3).each { |name, body| File.write("#{WP}/proposals/#{File.basename(name)}", body) }
+File.rename(PENDING, "#{WP}/data/reviewed-labels-#{now[0, 10]}.jsonl")
+log.call("proposals: #{written.map(&:first).join(', ').then { _1.empty? ? 'none' : _1 }}")

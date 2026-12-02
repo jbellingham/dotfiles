@@ -1,0 +1,66 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Prints one JSON line per human message in Claude Code transcripts newer than the cursor,
+# with the agent text it answered. No judgement: labelling happens downstream.
+#   extract-turns [--since ISO8601] [--all]   reads ~/.claude/projects/*/*.jsonl, top level only
+
+require 'json'
+Encoding.default_external = Encoding::UTF_8 # launchd sets no locale
+require 'time'
+
+ROOT = File.expand_path('~/.claude/projects')
+CURSOR = File.expand_path('~/.claude/writing-profile/cursor.json')
+PREV_MAX = 1200
+TEXT_MAX = 1500
+TRIVIAL = /\A(y(es|ep|eah)?|ok(ay)?|go( ahead)?|sure|do it|continue|proceed|thanks?|lgtm|[0-9]|[abc])[\s.,!]*\z/i
+
+since =
+  if ARGV.include?('--all') then Time.at(0)
+  elsif (i = ARGV.index('--since')) then Time.parse(ARGV[i + 1])
+  elsif File.exist?(CURSOR) then Time.parse(JSON.parse(File.read(CURSOR)).fetch('transcripts_until'))
+  else Time.at(0)
+  end
+
+def text_of(content)
+  return content if content.is_a?(String)
+
+  Array(content).filter_map { |b| b['text'] if b.is_a?(Hash) && b['type'] == 'text' }.join("\n")
+end
+
+def human?(e)
+  return false unless e['type'] == 'user' && !e['isMeta'] && !e['isSidechain'] && !e['toolUseResult']
+  return e.dig('origin', 'kind') == 'human' if e.key?('origin')
+
+  e['userType'] == 'external' # older transcripts have no origin field
+end
+
+Dir.glob("#{ROOT}/*/*.jsonl").each do |path|
+  next if File.mtime(path) < since
+
+  prev = []
+  File.foreach(path, encoding: 'UTF-8') do |line|
+    e = begin
+      JSON.parse(line, max_nesting: false)
+    rescue JSON::JSONError
+      next
+    end
+    if e['type'] == 'assistant' && !e['isSidechain']
+      t = text_of(e.dig('message', 'content'))
+      prev << t unless t.strip.empty?
+      next
+    end
+    next unless human?(e)
+
+    text = text_of(e.dig('message', 'content')).strip
+    answered = prev.join("\n\n")
+    prev = []
+    next if text.empty? || text.start_with?('<command-', '<local-command', '<bash-', 'This session is being continued')
+    next if e['timestamp'] && Time.parse(e['timestamp']) < since
+    next if e['entrypoint'].to_s.start_with?('sdk') # harness and headless runs, not Jesse
+    next if text.length < 12 || text.match?(TRIVIAL) || answered.strip.empty?
+
+    puts JSON.generate(ts: e['timestamp'], project: File.basename(File.dirname(path)), session: e['sessionId'],
+                       entrypoint: e['entrypoint'], answered: answered[-PREV_MAX..] || answered, text: text[0, TEXT_MAX])
+  end
+end

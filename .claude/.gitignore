@@ -25,3 +25,9 @@ stats-cache.json
 skills/synced/
 skills/*-workspace/
 **/__pycache__/
+
+# Writing profile: only profile.md and bin/ are kept; the rest rebuilds or holds work text
+writing-profile/data/
+writing-profile/run/
+writing-profile/cursor.json
+writing-profile/refresh.log
