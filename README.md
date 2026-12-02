@@ -105,7 +105,11 @@ Set these up by hand on a new Mac.
 - **Secrets and credentials.** `~/.ssh` and `~/.aws` are in 1Password. Everything else is recreated, not copied: `~/.netrc` (the mobile app build writes it), `~/.wakatime.cfg`, `~/.granted`, and the work repos' `.env` files.
 - **Shell history.** Synced by Atuin, not git. Keep the Atuin key (`atuin key`) in Bitwarden. It is encrypted on your machine before upload, and without the key synced history is unreadable.
 - **Other home items to copy or leave behind:** `~/bin`, `~/.talisman*`, `~/.git-template`, `~/.serverlessrc`, `~/.logseq`, `~/Documents`.
-- **Claude Code.** `~/.claude.json` (MCP servers, may hold tokens) is not tracked. Log in and re-add MCP servers. The hooks `settings.json` uses are tracked.
+- **Claude Code.** `~/.claude.json` (MCP servers, may hold tokens) is not tracked. Log in and re-add MCP servers. The hooks `settings.json` uses are tracked. Then:
+  - Clone `git@github.com:jbellingham/llm-wiki.git` to `~/wiki` and follow its README to restore the vault. `~/.claude/skills/wiki-todo` links into it.
+  - Clone `git@github.com:jbellingham/agent-harness.git` to `~/dev/agent-harness`. The `harness-*` skills and agents in `~/.claude` link into it, and the harness rebuilds its agents on setup.
+  - Start the weekly writing-profile job: `launchctl load ~/Library/LaunchAgents/com.jbellingham.writing-profile-refresh.plist`.
+  - Handover docs (`~/.claude/handovers/`), `.remember/` folders and project memory (`~/.claude/projects/*/memory`) stay on the old Mac.
 
 ## Known gaps
 
